@@ -11,6 +11,9 @@ from ..core.config import (
     load_config,
     set_config_value,
     get_config_value,
+    get_api_key_for_backend,
+    set_api_key_for_backend,
+    remove_api_key_for_backend,
 )
 
 
@@ -29,6 +32,18 @@ VALID_VRAM_MODES = ["low", "medium", "high", "auto"]
 def config_show():
     """Display current configuration."""
     config = load_config()
+    # Mask API keys for display
+    if "llm" in config and "api_keys" in config["llm"]:
+        masked_keys = {}
+        for backend, key in config["llm"]["api_keys"].items():
+            if key and len(key) > 8:
+                masked_keys[backend] = key[:4] + "..." + key[-4:]
+            elif key:
+                masked_keys[backend] = "***"
+            else:
+                masked_keys[backend] = None
+        config["llm"]["api_keys"] = masked_keys
+    
     yaml_str = yaml.dump(config, default_flow_style=False, sort_keys=False)
     syntax = Syntax(yaml_str, "yaml", theme="monokai", line_numbers=False)
     console.print(syntax)
@@ -44,20 +59,54 @@ def config_llm_backend(
         console.print(f"Valid backends: {', '.join(VALID_BACKENDS)}")
         raise typer.Exit(1)
     
+    old_backend = get_config_value("llm.backend")
     set_config_value("llm.backend", name)
     console.print(f"[green]✓[/green] LLM backend set to [cyan]{name}[/cyan]")
+    
+    # Check if API key exists for new backend
+    existing_key = get_api_key_for_backend(name)
+    if not existing_key and old_backend != name:
+        console.print(f"\n[yellow]⚠[/yellow] No API key configured for [cyan]{name}[/cyan]")
+        console.print(f"  Run: [dim]netsurf config api-key <your-key>[/dim]")
 
 
 @app.command("api-key")
 def config_api_key(
     key: str = typer.Argument(..., help="API key for the LLM service")
 ):
-    """Set the API key for LLM services."""
-    # Mask the key for display
-    masked = key[:4] + "..." + key[-4:] if len(key) > 8 else "***"
+    """Set the API key for the current LLM backend."""
+    backend = get_config_value("llm.backend")
     
-    set_config_value("llm.api_key", key)
-    console.print(f"[green]✓[/green] API key set ({masked})")
+    if not backend:
+        console.print("[red]✗[/red] No LLM backend configured")
+        console.print("  First run: [dim]netsurf config llm-backend <name>[/dim]")
+        raise typer.Exit(1)
+    
+    # Check if key already exists for this backend
+    existing_key = get_api_key_for_backend(backend)
+    
+    if existing_key:
+        console.print(f"[yellow]⚠[/yellow] API key already exists for [cyan]{backend}[/cyan]")
+        console.print("\nOptions:")
+        console.print("  [1] Override with new key")
+        console.print("  [2] Remove existing key")
+        console.print("  [3] Cancel")
+        
+        choice = typer.prompt("Choose option", default="3")
+        
+        if choice == "1":
+            set_api_key_for_backend(backend, key)
+            masked = key[:4] + "..." + key[-4:] if len(key) > 8 else "***"
+            console.print(f"[green]✓[/green] API key for [cyan]{backend}[/cyan] updated ({masked})")
+        elif choice == "2":
+            remove_api_key_for_backend(backend)
+            console.print(f"[green]✓[/green] API key for [cyan]{backend}[/cyan] removed")
+        else:
+            console.print("[dim]Cancelled[/dim]")
+    else:
+        set_api_key_for_backend(backend, key)
+        masked = key[:4] + "..." + key[-4:] if len(key) > 8 else "***"
+        console.print(f"[green]✓[/green] API key for [cyan]{backend}[/cyan] set ({masked})")
 
 
 @app.command("ollama-host")

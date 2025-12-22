@@ -25,7 +25,7 @@ def get_default_config() -> dict[str, Any]:
         "version": "0.1.0",
         "llm": {
             "backend": None,  # groq, openrouter, ollama, llama_cpp
-            "api_key": None,
+            "api_keys": {},   # Per-backend API keys: {"groq": "key1", "openrouter": "key2"}
             "ollama_host": "http://localhost:11434",
             "llama_cpp_bin": None,
             "llama_cpp_model": None,
@@ -35,7 +35,7 @@ def get_default_config() -> dict[str, Any]:
         },
         "browser": {
             "default": None,
-            "remote_port": None,
+            "remote_port": 9222,
         },
         "agent": {
             "max_steps": 50,
@@ -52,6 +52,16 @@ def load_config() -> dict[str, Any]:
             config = yaml.safe_load(f)
             if config is None:
                 return get_default_config()
+            # Migrate old config: api_key -> api_keys
+            if "llm" in config and "api_key" in config["llm"]:
+                old_key = config["llm"].pop("api_key")
+                if old_key and "api_keys" not in config["llm"]:
+                    config["llm"]["api_keys"] = {}
+                    backend = config["llm"].get("backend")
+                    if backend:
+                        config["llm"]["api_keys"][backend] = old_key
+            if "llm" in config and "api_keys" not in config["llm"]:
+                config["llm"]["api_keys"] = {}
             return config
     return get_default_config()
 
@@ -91,6 +101,38 @@ def set_config_value(key: str, value: Any) -> None:
     # Set the value
     target[keys[-1]] = value
     save_config(config)
+
+
+def get_api_key_for_backend(backend: Optional[str] = None) -> Optional[str]:
+    """Get API key for a specific backend, or current backend if not specified."""
+    if backend is None:
+        backend = get_config_value("llm.backend")
+    if backend is None:
+        return None
+    api_keys = get_config_value("llm.api_keys") or {}
+    return api_keys.get(backend)
+
+
+def set_api_key_for_backend(backend: str, key: str) -> None:
+    """Set API key for a specific backend."""
+    config = load_config()
+    if "llm" not in config:
+        config["llm"] = {}
+    if "api_keys" not in config["llm"]:
+        config["llm"]["api_keys"] = {}
+    config["llm"]["api_keys"][backend] = key
+    save_config(config)
+
+
+def remove_api_key_for_backend(backend: str) -> bool:
+    """Remove API key for a specific backend. Returns True if removed."""
+    config = load_config()
+    api_keys = config.get("llm", {}).get("api_keys", {})
+    if backend in api_keys:
+        del api_keys[backend]
+        save_config(config)
+        return True
+    return False
 
 
 def init_config() -> bool:
